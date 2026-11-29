@@ -179,7 +179,14 @@ function Perfil() {
                 <header className="perfil-header">
                     <div className="perfil-avatar">
                         {imagen ? (
-                            <img src={imagen} alt="Foto de perfil" />
+                            <img
+                                src={imagen}
+                                alt="Foto de perfil"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                }}
+                            />
                         ) : (
                             <User size={38} />
                         )}
