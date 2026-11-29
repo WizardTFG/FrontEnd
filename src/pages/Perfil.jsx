@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import {
     User,
@@ -6,10 +5,14 @@ import {
     LogOut,
     Trash2
 } from 'lucide-react';
+import {
+    apiFetch,
+    getAccessToken,
+    getRefreshToken,
+    clearAuthTokens,
+} from '../services/api';
 
 import './Perfil.css';
-
-const API = `${import.meta.env.VITE_API_URL}/auth`;
 
 function Perfil() {
     const [username, setUsername] = useState('');
@@ -24,22 +27,15 @@ function Perfil() {
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
 
-    const token = localStorage.getItem('access');
-
     useEffect(() => {
         const loadProfile = async () => {
-            if (!token) {
+            if (!getAccessToken() && !getRefreshToken()) {
                 window.location.href = '/iniciar-sesion';
                 return;
             }
 
             try {
-                const response = await fetch(`${API}/me/`, {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                });
-
+                const response = await apiFetch('/auth/me/');
                 const data = await response.json();
 
                 if (!response.ok) {
@@ -53,14 +49,13 @@ function Perfil() {
                 setEmail(data.email || '');
                 setFirstName(data.first_name || '');
                 setImagen(data.imagen || '');
-
             } catch (err) {
                 setError(err.message);
             }
         };
 
         loadProfile();
-    }, [token]);
+    }, []);
 
     const handleSave = async (e) => {
         e.preventDefault();
@@ -83,12 +78,8 @@ function Perfil() {
         setSaving(true);
 
         try {
-            const response = await fetch(`${API}/change-username/`, {
+            const response = await apiFetch('/auth/change-username/', {
                 method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`,
-                },
                 body: JSON.stringify({
                     username: newUsername,
                 }),
@@ -118,7 +109,6 @@ function Perfil() {
             );
 
             setMessage('Nombre de usuario actualizado correctamente.');
-
         } catch (err) {
             setError(err.message);
         } finally {
@@ -126,12 +116,22 @@ function Perfil() {
         }
     };
 
-    const handleLogout = () => {
-        localStorage.removeItem('access');
-        localStorage.removeItem('refresh');
-        localStorage.removeItem('user');
+    const handleLogout = async () => {
+        const refresh = getRefreshToken();
 
-        window.location.href = '/';
+        try {
+            if (refresh) {
+                await apiFetch('/auth/logout/', {
+                    method: 'POST',
+                    body: JSON.stringify({ refresh }),
+                });
+            }
+        } catch (err) {
+            console.error('Error al cerrar sesión en el servidor:', err);
+        } finally {
+            clearAuthTokens();
+            window.location.href = '/';
+        }
     };
 
     const handleDeleteAccount = async () => {
@@ -145,11 +145,8 @@ function Perfil() {
         setError('');
 
         try {
-            const response = await fetch(`${API}/delete-account/`, {
+            const response = await apiFetch('/auth/delete-account/', {
                 method: 'DELETE',
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
             });
 
             const data = await response.json();
@@ -160,12 +157,8 @@ function Perfil() {
                 );
             }
 
-            localStorage.removeItem('access');
-            localStorage.removeItem('refresh');
-            localStorage.removeItem('user');
-
+            clearAuthTokens();
             window.location.href = '/';
-
         } catch (err) {
             setError(err.message);
             setDeleting(false);
@@ -175,7 +168,6 @@ function Perfil() {
     return (
         <main className="perfil-page">
             <section className="perfil-container">
-
                 <header className="perfil-header">
                     <div className="perfil-avatar">
                         {imagen ? (
@@ -199,7 +191,6 @@ function Perfil() {
                 </header>
 
                 <form className="perfil-form" onSubmit={handleSave}>
-
                     <div className="perfil-field">
                         <label htmlFor="firstName">Nombre</label>
                         <input
@@ -248,16 +239,13 @@ function Perfil() {
                         <Save size={18} />
                         {saving ? 'Guardando...' : 'Guardar cambios'}
                     </button>
-
                 </form>
 
                 <div className="perfil-divider" />
 
                 <section className="perfil-actions">
                     <h2>Sesión</h2>
-
                     <p>Cierra tu sesión en WizardTFG.</p>
-
                     <button
                         type="button"
                         className="perfil-button perfil-logout"
@@ -272,12 +260,10 @@ function Perfil() {
 
                 <section className="perfil-actions">
                     <h2>Zona de peligro</h2>
-
                     <p>
                         Eliminar tu cuenta borrará tu usuario y los datos
                         relacionados de forma permanente.
                     </p>
-
                     <button
                         type="button"
                         className="perfil-button perfil-delete"
@@ -288,7 +274,6 @@ function Perfil() {
                         {deleting ? 'Eliminando...' : 'Eliminar cuenta'}
                     </button>
                 </section>
-
             </section>
         </main>
     );

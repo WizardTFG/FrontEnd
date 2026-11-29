@@ -1,118 +1,149 @@
-import React, { useEffect, useState } from 'react';
+
+import { useEffect, useState } from 'react';
+import { apiFetch } from '../../services/api';
 import './PublicApplication.css';
 
-function PublicApplication() {
+function PublicApplication({ user }) {
     const hostname = window.location.hostname;
-
-    const slug = hostname.endsWith('.localhost')
-        ? hostname.replace('.localhost', '')
-        : '';
+    const slug = hostname.replace(/\.localhost$/, '');
 
     const [application, setApplication] = useState(null);
+    const [answers, setAnswers] = useState({});
+    const [fieldErrors, setFieldErrors] = useState({});
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-
+    const [accessDenied, setAccessDenied] = useState(false);
+    const [notFound, setNotFound] = useState(false);
+    const [globalError, setGlobalError] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [success, setSuccess] = useState('');
-    const [submitError, setSubmitError] = useState('');
+    const [submittedMessage, setSubmittedMessage] = useState('');
 
     useEffect(() => {
-        let active = true;
+        const fetchApplication = async () => {
+            setLoading(true);
+            setAccessDenied(false);
+            setNotFound(false);
+            setGlobalError('');
 
-        const loadApplication = async () => {
             try {
-                const response = await fetch(
-                    `${import.meta.env.VITE_API_URL}/applications/${slug}/`
-                );
+                const response = await apiFetch(`/applications/${slug}/`);
 
-                if (!response.ok) {
-                    throw new Error(
-                        response.status === 404
-                            ? 'No se ha encontrado esta aplicación.'
-                            : 'No se ha podido cargar la aplicación.'
+                if (response.status === 401) {
+                    const redirectUrl = encodeURIComponent(window.location.href);
+                    window.location.replace(
+                        `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
                     );
+                    return;
+                }
+
+                if (response.status === 403) {
+                    setAccessDenied(true);
+                    return;
+                }
+
+                if (response.status === 404) {
+                    setNotFound(true);
+                    return;
                 }
 
                 const data = await response.json();
 
-                if (active) {
-                    setApplication(data);
+                if (!response.ok) {
+                    throw new Error(data.error || 'No se pudo cargar la aplicación.');
                 }
 
+                setApplication(data);
+
+                const initialAnswers = {};
+                (data.forms || []).forEach((form) => {
+                    (form.fields || []).forEach((field, index) => {
+                        const key = `field-${form.id}-${index}`;
+                        initialAnswers[key] =
+                            field.type === 'checkbox' ? false : '';
+                    });
+                });
+
+                setAnswers(initialAnswers);
             } catch (err) {
-                if (active) {
-                    setError(err.message);
-                }
-
+                setGlobalError(err.message);
             } finally {
-                if (active) {
-                    setLoading(false);
-                }
+                setLoading(false);
             }
         };
 
-        loadApplication();
-
-        return () => {
-            active = false;
-        };
-
+        if (slug) {
+            fetchApplication();
+        }
     }, [slug]);
 
-    const handleSubmit = async (event) => {
-        event.preventDefault();
+    const handleChange = (key, value) => {
+        setAnswers((prev) => ({
+            ...prev,
+            [key]: value,
+        }));
 
-        setSubmitting(true);
-        setSuccess('');
-        setSubmitError('');
-
-        const formElement = event.currentTarget;
-        const answers = {};
-
-        application.forms.forEach((form) => {
-            form.fields.forEach((field, index) => {
-                const key = `field-${form.id}-${index}`;
-                const input = formElement.elements.namedItem(key);
-
-                if (field.type === 'checkbox') {
-                    answers[key] = input.checked;
-                } else {
-                    answers[key] = input.value;
-                }
+        if (fieldErrors[key]) {
+            setFieldErrors((prev) => {
+                const updated = { ...prev };
+                delete updated[key];
+                return updated;
             });
-        });
+        }
+    };
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        setSubmitting(true);
+        setFieldErrors({});
+        setGlobalError('');
+        setSubmittedMessage('');
 
         try {
-            const response = await fetch(
-                `${import.meta.env.VITE_API_URL}/applications/${slug}/responses/`,
+            const response = await apiFetch(
+                `/applications/${slug}/responses/`,
                 {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ answers })
+                    body: JSON.stringify({ answers }),
                 }
             );
 
             const data = await response.json();
 
             if (!response.ok) {
-                throw new Error(
-                    typeof data === 'object'
-                        ? JSON.stringify(data)
-                        : 'No se pudieron enviar las respuestas.'
-                );
+                if (response.status === 403) {
+                    setAccessDenied(true);
+                    return;
+                }
+
+                if (response.status === 400 && typeof data === 'object') {
+                    setFieldErrors(data);
+                    setGlobalError(
+                        data.error ||
+                        data.fields ||
+                        data.answers ||
+                        'Revisa los errores en el formulario.'
+                    );
+                    return;
+                }
+
+                throw new Error(data.error || 'Error al enviar las respuestas.');
             }
 
-            setSuccess(
-                'Las respuestas se han enviado correctamente.'
+            setSubmittedMessage(
+                data.message || 'Respuestas guardadas correctamente.'
             );
 
-            formElement.reset();
+            const resetAnswers = {};
+            (application.forms || []).forEach((form) => {
+                (form.fields || []).forEach((field, index) => {
+                    const key = `field-${form.id}-${index}`;
+                    resetAnswers[key] =
+                        field.type === 'checkbox' ? false : '';
+                });
+            });
 
+            setAnswers(resetAnswers);
         } catch (err) {
-            setSubmitError(err.message);
-
+            setGlobalError(err.message);
         } finally {
             setSubmitting(false);
         }
@@ -121,31 +152,45 @@ function PublicApplication() {
     if (loading) {
         return (
             <main className="public-loading">
-                <div className="loading-spinner"></div>
+                <div className="loading-spinner" />
                 <p>Cargando aplicación...</p>
             </main>
         );
     }
 
-    if (error) {
+    if (accessDenied || notFound || !application) {
+        const title = accessDenied
+            ? 'Acceso denegado'
+            : notFound
+                ? 'Aplicación no encontrada'
+                : 'No se pudo cargar la aplicación';
+
+        const message = accessDenied
+            ? `No tienes permisos para acceder a esta aplicación con la cuenta ${user?.email || ''}.`
+            : notFound
+                ? `La aplicación ${slug} no existe o ha sido eliminada.`
+                : globalError || 'Se ha producido un error inesperado.';
+
         return (
             <main className="public-error">
                 <div className="public-error-card">
                     <span className="public-error-icon">!</span>
-                    <h1>Aplicación no disponible</h1>
-                    <p>{error}</p>
+                    <h1>{title}</h1>
+                    <p>{message}</p>
+                    <a href={
+                        accessDenied
+                            ? 'http://localhost:5173/mis-aplicaciones'
+                            : 'http://localhost:5173/'
+                    }>
+                        {accessDenied ? 'Volver a mis aplicaciones' : 'Ir al inicio'}
+                    </a>
                 </div>
             </main>
         );
     }
 
-    if (!application) {
-        return null;
-    }
-
     return (
-        <main className="public-application">
-
+        <div className="public-application">
             <header className="public-header">
                 <div className="public-header-content">
                     <div className="public-logo">
@@ -155,156 +200,125 @@ function PublicApplication() {
                 </div>
             </header>
 
-            <div className="public-container">
-
-                <section className="public-intro">
-                    <span className="public-label">
-                        FORMULARIO
-                    </span>
-
+            <main className="public-container">
+                <div className="public-intro">
+                    <span className="public-label">FORMULARIO</span>
                     <h1>{application.name}</h1>
-
                     {application.description && (
                         <p>{application.description}</p>
                     )}
-                </section>
+                </div>
 
-                <form
-                    className="public-form"
-                    onSubmit={handleSubmit}
-                >
+                <form className="public-form" onSubmit={handleSubmit}>
+                    {(application.forms || []).map((form, formIndex) => (
+                        <section
+                            key={form.id}
+                            className="public-form-section"
+                        >
+                            <div className="public-form-heading">
+                                <span className="form-number">
+                                    {formIndex + 1}
+                                </span>
+                                <h2>{form.name}</h2>
+                            </div>
 
-                    {success && (
-                        <p role="status" className="success-message">
-                            {success}
-                        </p>
-                    )}
+                            <div className="public-fields">
+                                {(form.fields || []).map((field, index) => {
+                                    const key = `field-${form.id}-${index}`;
+                                    const value = answers[key] ?? '';
+                                    const error = fieldErrors[key];
 
-                    {submitError && (
-                        <p role="alert" className="error-message">
-                            {submitError}
-                        </p>
-                    )}
-
-                    {application.forms?.length > 0 ? (
-
-                        application.forms.map((form, formIndex) => (
-
-                            <section
-                                className="public-form-section"
-                                key={form.id}
-                            >
-
-                                <div className="public-form-heading">
-                                    <span className="form-number">
-                                        {String(formIndex + 1).padStart(2, '0')}
-                                    </span>
-
-                                    <h2>{form.name}</h2>
-                                </div>
-
-                                <div className="public-fields">
-
-                                    {form.fields?.map((field, index) => {
-
-                                        const fieldId = `field-${form.id}-${index}`;
-
-                                        return (
-                                            <div
-                                                className="public-field"
-                                                key={fieldId}
-                                            >
-
-                                                <label htmlFor={fieldId}>
-                                                    {field.label || 'Campo sin nombre'}
-
+                                    return (
+                                        <div key={key} className="public-field">
+                                            {field.type !== 'checkbox' && (
+                                                <label htmlFor={key}>
+                                                    {field.label || `Campo ${index + 1}`}
                                                     {field.required && (
-                                                        <span className="required-mark">
-                                                            *
-                                                        </span>
+                                                        <span className="required-mark">*</span>
                                                     )}
                                                 </label>
+                                            )}
 
-                                                {field.type === 'textarea' ? (
-
-                                                    <textarea
-                                                        id={fieldId}
-                                                        name={fieldId}
-                                                        required={field.required}
-                                                        placeholder="Escribe tu respuesta..."
-                                                        rows="4"
-                                                    />
-
-                                                ) : field.type === 'checkbox' ? (
-
-                                                    <label className="checkbox-field">
-                                                        <input
-                                                            id={fieldId}
-                                                            name={fieldId}
-                                                            type="checkbox"
-                                                            required={field.required}
-                                                        />
-
-                                                        <span>
-                                                            {field.label || 'Sí'}
-                                                        </span>
-                                                    </label>
-
-                                                ) : (
-
+                                            {field.type === 'textarea' ? (
+                                                <textarea
+                                                    id={key}
+                                                    value={value}
+                                                    required={Boolean(field.required)}
+                                                    placeholder={field.placeholder || ''}
+                                                    onChange={(e) =>
+                                                        handleChange(key, e.target.value)
+                                                    }
+                                                />
+                                            ) : field.type === 'checkbox' ? (
+                                                <label
+                                                    htmlFor={key}
+                                                    className="checkbox-field"
+                                                >
                                                     <input
-                                                        id={fieldId}
-                                                        name={fieldId}
-                                                        type={
-                                                            ['text', 'number', 'date'].includes(field.type)
-                                                                ? field.type
-                                                                : 'text'
+                                                        id={key}
+                                                        type="checkbox"
+                                                        checked={Boolean(value)}
+                                                        required={Boolean(field.required)}
+                                                        onChange={(e) =>
+                                                            handleChange(key, e.target.checked)
                                                         }
-                                                        required={field.required}
-                                                        placeholder="Escribe tu respuesta..."
                                                     />
+                                                    <span>
+                                                        {field.label || `Opción ${index + 1}`}
+                                                        {field.required && (
+                                                            <span className="required-mark">*</span>
+                                                        )}
+                                                    </span>
+                                                </label>
+                                            ) : (
+                                                <input
+                                                    id={key}
+                                                    type={field.type || 'text'}
+                                                    value={value}
+                                                    required={Boolean(field.required)}
+                                                    placeholder={field.placeholder || ''}
+                                                    onChange={(e) =>
+                                                        handleChange(key, e.target.value)
+                                                    }
+                                                />
+                                            )}
 
-                                                )}
+                                            {error && (
+                                                <span className="public-field-error">
+                                                    {Array.isArray(error)
+                                                        ? error.join(', ')
+                                                        : error}
+                                                </span>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </section>
+                    ))}
 
-                                            </div>
-                                        );
-                                    })}
+                    {globalError && (
+                        <p className="public-error-message">{globalError}</p>
+                    )}
 
-                                </div>
-                            </section>
-                        ))
-
-                    ) : (
-
-                        <p className="public-empty">
-                            Esta aplicación todavía no tiene formularios.
+                    {submittedMessage && (
+                        <p className="public-success-message">
+                            {submittedMessage}
                         </p>
-
                     )}
 
-                    {application.forms?.length > 0 && (
-                        <div className="public-form-actions">
-
-                            <button
-                                type="submit"
-                                disabled={submitting}
-                            >
-                                {submitting
-                                    ? 'Enviando...'
-                                    : 'Enviar respuestas'}
-                            </button>
-
-                        </div>
-                    )}
-
+                    <div className="public-form-actions">
+                        <button type="submit" disabled={submitting}>
+                            {submitting ? 'Enviando...' : 'Enviar respuestas'}
+                        </button>
+                    </div>
                 </form>
 
                 <footer className="public-footer">
-                    <p>Formulario gestionado con WEBGEN</p>
+                    Formulario creado con WEBGEN
                 </footer>
-
-            </div>
-        </main>
+            </main>
+        </div>
     );
 }
 

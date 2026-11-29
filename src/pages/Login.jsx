@@ -1,9 +1,25 @@
+// src/pages/Login.jsx
 import { GoogleOAuthProvider, GoogleLogin } from '@react-oauth/google';
 import './Login.css';
 
-import React from 'react';
+function Login({ user }) {
+    // Si ya tiene sesión iniciada en localhost:5173, redirigir
+    if (user) {
+        const params = new URLSearchParams(window.location.search);
+        const nextUrl = params.get('next');
+        const access = localStorage.getItem('access');
+        const refresh = localStorage.getItem('refresh');
 
-function Login() {
+        if (nextUrl && nextUrl.includes('.localhost:5173') && access && refresh) {
+            const target = new URL(nextUrl);
+            target.hash = `access=${encodeURIComponent(access)}&refresh=${encodeURIComponent(refresh)}`;
+            window.location.replace(target.toString());
+            return null;
+        }
+
+        window.location.replace('/');
+        return null;
+    }
 
     const handleSuccess = async (response) => {
         try {
@@ -11,12 +27,8 @@ function Login() {
                 `${import.meta.env.VITE_API_URL}/auth/google/`,
                 {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        credential: response.credential
-                    })
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ credential: response.credential }),
                 }
             );
 
@@ -29,8 +41,16 @@ function Login() {
             localStorage.setItem('access', data.access);
             localStorage.setItem('refresh', data.refresh);
 
-            window.location.href = '/';
+            const params = new URLSearchParams(window.location.search);
+            const nextUrl = params.get('next');
 
+            if (nextUrl && nextUrl.startsWith('http://') && nextUrl.includes('.localhost:5173')) {
+                const target = new URL(nextUrl);
+                target.hash = `access=${encodeURIComponent(data.access)}&refresh=${encodeURIComponent(data.refresh)}`;
+                window.location.href = target.toString();
+            } else {
+                window.location.href = '/';
+            }
         } catch (error) {
             console.error(error);
             alert(error.message);
@@ -39,16 +59,10 @@ function Login() {
 
     return (
         <div className="iniciar-sesion">
-
             <div className="login-card">
-
                 <h1>Iniciar sesión</h1>
-
                 <p>Accede a tu cuenta para continuar.</p>
-
-                <GoogleOAuthProvider
-                    clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}
-                >
+                <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
                     <div className="google-login">
                         <GoogleLogin
                             theme="outline"
@@ -61,9 +75,7 @@ function Login() {
                         />
                     </div>
                 </GoogleOAuthProvider>
-
             </div>
-
         </div>
     );
 }

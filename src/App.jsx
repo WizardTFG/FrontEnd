@@ -1,4 +1,11 @@
 import { useState, useEffect } from 'react';
+import {
+    apiFetch,
+    getAccessToken,
+    getRefreshToken,
+    setAuthTokens,
+    clearAuthTokens,
+} from './services/api';
 
 import Header from './templates/header';
 import Home from './pages/Home';
@@ -8,8 +15,6 @@ import Aplicaciones from './pages/application/Aplicaciones';
 import CreateApplication from './pages/application/CreateApplication';
 import Perfil from './pages/Perfil';
 import PublicApplication from './pages/application/PublicApplication';
-
-const API = `${import.meta.env.VITE_API_URL}/auth`;
 
 const pages = {
     '/': Home,
@@ -43,79 +48,47 @@ function App() {
 
     useEffect(() => {
         const validateSession = async () => {
-            const refresh = localStorage.getItem('refresh');
-            let access = localStorage.getItem('access');
+            if (window.location.hash.includes('access=')) {
+                const hashParams = new URLSearchParams(
+                    window.location.hash.substring(1)
+                );
+                const hashAccess = hashParams.get('access');
+                const hashRefresh = hashParams.get('refresh');
 
-            if (!access || !refresh) {
+                if (hashAccess) {
+                    setAuthTokens(hashAccess, isSubdomain ? null : hashRefresh);
+                    window.history.replaceState(
+                        null,
+                        '',
+                        window.location.pathname + window.location.search
+                    );
+                }
+            }
+
+            const access = getAccessToken();
+            const refresh = getRefreshToken();
+
+            if (!access && !refresh) {
                 setUser(null);
                 setSessionChecked(true);
                 return;
             }
 
             try {
-                let response = await fetch(`${API}/me/`, {
-                    method: 'GET',
-                    headers: {
-                        Authorization: `Bearer ${access}`,
-                    },
-                });
-
-                // Si el access ha caducado, intentar renovarlo
-                if (response.status === 401) {
-                    const refreshResponse = await fetch(
-                        `${API}/token/refresh/`,
-                        {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify({ refresh }),
-                        }
-                    );
-
-                    if (refreshResponse.status === 401 || refreshResponse.status === 400) {
-                        localStorage.removeItem('access');
-                        localStorage.removeItem('refresh');
-                        localStorage.removeItem('user');
-
-                        setUser(null);
-                        setSessionChecked(true);
-                        return;
-                    }
-
-                    if (!refreshResponse.ok) {
-                        throw new Error('No se pudo renovar la sesión.');
-                    }
-
-                    const tokens = await refreshResponse.json();
-
-                    access = tokens.access;
-                    localStorage.setItem('access', access);
-
-                    if (tokens.refresh) {
-                        localStorage.setItem('refresh', tokens.refresh);
-                    }
-
-                    response = await fetch(`${API}/me/`, {
-                        method: 'GET',
-                        headers: {
-                            Authorization: `Bearer ${access}`,
-                        },
-                    });
-                }
+                const response = await apiFetch('/auth/me/');
 
                 if (!response.ok) {
-                    throw new Error('No se pudo validar la sesión.');
+                    clearAuthTokens();
+                    setUser(null);
+                    setSessionChecked(true);
+                    return;
                 }
 
                 const data = await response.json();
-
                 setUser(data);
                 localStorage.setItem('user', JSON.stringify(data));
-
             } catch (error) {
                 console.error('Error al validar la sesión:', error);
-                // No borrar los tokens por un error de conexión.
                 setUser(null);
             } finally {
                 setSessionChecked(true);
@@ -123,10 +96,34 @@ function App() {
         };
 
         validateSession();
-    }, []);
+
+        const handleFocus = () => {
+            if (isSubdomain) {
+                const redirectUrl = encodeURIComponent(window.location.href);
+                window.location.replace(
+                    `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+                );
+            }
+        };
+
+        window.addEventListener('focus', handleFocus);
+        return () => window.removeEventListener('focus', handleFocus);
+    }, [isSubdomain]);
+
+    if (!sessionChecked) {
+        return null;
+    }
 
     if (isSubdomain) {
-        return <PublicApplication />;
+        if (!user) {
+            const redirectUrl = encodeURIComponent(window.location.href);
+            window.location.replace(
+                `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+            );
+            return null;
+        }
+
+        return <PublicApplication user={user} />;
     }
 
     const Page = pages[pathname];
@@ -135,7 +132,7 @@ function App() {
         return (
             <>
                 <Header user={user} />
-                <Page />
+                <Page user={user} />
             </>
         );
     }
@@ -146,13 +143,9 @@ function App() {
         return (
             <>
                 <Header user={user} />
-                <Home />
+                <Home user={user} />
             </>
         );
-    }
-
-    if (!sessionChecked) {
-        return null;
     }
 
     if (!user) {
