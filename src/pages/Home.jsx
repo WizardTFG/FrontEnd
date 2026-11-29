@@ -17,7 +17,12 @@ function Home() {
                         personalizadas mediante un asistente inteligente.
                     </p>
 
-                    <a href="/iniciar-sesion" className="hero-button">
+                    <a
+                        href={localStorage.getItem('access')
+                            ? '/mis-aplicaciones'
+                            : '/iniciar-sesion'}
+                        className="hero-button"
+                    >
                         Empezar ahora
                     </a>
 

@@ -9,14 +9,14 @@ import CreateApplication from './pages/application/CreateApplication';
 import Perfil from './pages/Perfil';
 import PublicApplication from './pages/application/PublicApplication';
 
-// Rutas públicas
+const API = `${import.meta.env.VITE_API_URL}/auth`;
+
 const pages = {
     '/': Home,
     '/sobre-nosotros': About,
     '/iniciar-sesion': Login,
 };
 
-// Rutas que requieren iniciar sesión
 const protectedPages = {
     '/mis-aplicaciones': {
         component: Aplicaciones,
@@ -34,91 +34,143 @@ function App() {
     const hostname = window.location.hostname;
     const pathname = window.location.pathname;
 
-    const isSubdomain = hostname.endsWith('.localhost');
-    const slug = isSubdomain
-        ? hostname.replace('.localhost', '')
-        : null;
-
-    const Page = pages[pathname];
-    const protectedRoute = protectedPages[pathname];
+    const isSubdomain =
+        hostname.endsWith('.localhost') &&
+        hostname !== 'localhost';
 
     const [user, setUser] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [sessionChecked, setSessionChecked] = useState(false);
 
     useEffect(() => {
-        const token = localStorage.getItem('access');
+        const validateSession = async () => {
+            const refresh = localStorage.getItem('refresh');
+            let access = localStorage.getItem('access');
 
-        if (!token) {
-            setLoading(false);
-            return;
-        }
+            if (!access || !refresh) {
+                setUser(null);
+                setSessionChecked(true);
+                return;
+            }
 
-        fetch(`${import.meta.env.VITE_API_URL}/auth/me/`, {
-            headers: {
-                Authorization: `Bearer ${token}`,
-            },
-        })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error('Sesión no válida');
+            try {
+                let response = await fetch(`${API}/me/`, {
+                    method: 'GET',
+                    headers: {
+                        Authorization: `Bearer ${access}`,
+                    },
+                });
+
+                // Si el access ha caducado, intentar renovarlo
+                if (response.status === 401) {
+                    const refreshResponse = await fetch(
+                        `${API}/token/refresh/`,
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({ refresh }),
+                        }
+                    );
+
+                    if (refreshResponse.status === 401 || refreshResponse.status === 400) {
+                        localStorage.removeItem('access');
+                        localStorage.removeItem('refresh');
+                        localStorage.removeItem('user');
+
+                        setUser(null);
+                        setSessionChecked(true);
+                        return;
+                    }
+
+                    if (!refreshResponse.ok) {
+                        throw new Error('No se pudo renovar la sesión.');
+                    }
+
+                    const tokens = await refreshResponse.json();
+
+                    access = tokens.access;
+                    localStorage.setItem('access', access);
+
+                    if (tokens.refresh) {
+                        localStorage.setItem('refresh', tokens.refresh);
+                    }
+
+                    response = await fetch(`${API}/me/`, {
+                        method: 'GET',
+                        headers: {
+                            Authorization: `Bearer ${access}`,
+                        },
+                    });
                 }
 
-                return response.json();
-            })
-            .then(data => setUser(data))
-            .catch(() => {
+                if (!response.ok) {
+                    throw new Error('No se pudo validar la sesión.');
+                }
+
+                const data = await response.json();
+
+                setUser(data);
+                localStorage.setItem('user', JSON.stringify(data));
+
+            } catch (error) {
+                console.error('Error al validar la sesión:', error);
+                // No borrar los tokens por un error de conexión.
                 setUser(null);
-                localStorage.removeItem('access');
-                localStorage.removeItem('refresh');
-            })
-            .finally(() => setLoading(false));
+            } finally {
+                setSessionChecked(true);
+            }
+        };
+
+        validateSession();
     }, []);
 
-    if (loading) {
-        return <p>Cargando...</p>;
-    }
-
-    // Aplicación pública cargada desde su subdominio.
     if (isSubdomain) {
-        return <PublicApplication slug={slug} />;
+        return <PublicApplication />;
     }
 
-    // Rutas protegidas.
-    if (protectedRoute) {
-        if (!user) {
-            window.location.replace('/iniciar-sesion');
-            return null;
-        }
+    const Page = pages[pathname];
 
-        if (protectedRoute.adminOnly && !user.is_admin) {
-            return (
-                <>
-                    <Header user={user} />
-                    <h1>No tienes permisos para acceder a esta página.</h1>
-                </>
-            );
-        }
-
-        const ProtectedPage = protectedRoute.component;
-
+    if (Page) {
         return (
             <>
                 <Header user={user} />
-                <ProtectedPage user={user} />
+                <Page />
             </>
         );
     }
 
-    // Rutas públicas.
+    const protectedPage = protectedPages[pathname];
+
+    if (!protectedPage) {
+        return (
+            <>
+                <Header user={user} />
+                <Home />
+            </>
+        );
+    }
+
+    if (!sessionChecked) {
+        return null;
+    }
+
+    if (!user) {
+        window.location.replace('/iniciar-sesion');
+        return null;
+    }
+
+    if (protectedPage.adminOnly && !user.is_admin) {
+        window.location.replace('/');
+        return null;
+    }
+
+    const ProtectedPage = protectedPage.component;
+
     return (
         <>
             <Header user={user} />
-
-            {Page ? (
-                <Page user={user} />
-            ) : (
-                <h1>404 - Página no encontrada</h1>
-            )}
+            <ProtectedPage user={user} />
         </>
     );
 }

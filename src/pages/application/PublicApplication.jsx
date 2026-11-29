@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import './PublicApplication.css';
 
-function PublicApplication({ slug }) {
+function PublicApplication() {
+    const hostname = window.location.hostname;
+
+    const slug = hostname.endsWith('.localhost')
+        ? hostname.replace('.localhost', '')
+        : '';
+
     const [application, setApplication] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
