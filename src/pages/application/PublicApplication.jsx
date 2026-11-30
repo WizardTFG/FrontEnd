@@ -1,6 +1,6 @@
-
 import { useEffect, useState } from 'react';
-import { apiFetch } from '../../services/api';
+import { apiFetch, verifyMainSession, clearAuthTokens } from '../../services/api';
+
 import './PublicApplication.css';
 
 function PublicApplication({ user }) {
@@ -28,6 +28,7 @@ function PublicApplication({ user }) {
                 const response = await apiFetch(`/applications/${slug}/`);
 
                 if (response.status === 401) {
+                    clearAuthTokens();
                     const redirectUrl = encodeURIComponent(window.location.href);
                     window.location.replace(
                         `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
@@ -97,6 +98,17 @@ function PublicApplication({ user }) {
         setGlobalError('');
         setSubmittedMessage('');
 
+        // Verificar en tiempo real que la sesión sigue iniciada en localhost:5173
+        const isStillAuthenticated = await verifyMainSession();
+        if (!isStillAuthenticated) {
+            clearAuthTokens();
+            const redirectUrl = encodeURIComponent(window.location.href);
+            window.location.replace(
+                `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+            );
+            return;
+        }
+
         try {
             const response = await apiFetch(
                 `/applications/${slug}/responses/`,
@@ -105,6 +117,15 @@ function PublicApplication({ user }) {
                     body: JSON.stringify({ answers }),
                 }
             );
+
+            if (response.status === 401) {
+                clearAuthTokens();
+                const redirectUrl = encodeURIComponent(window.location.href);
+                window.location.replace(
+                    `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+                );
+                return;
+            }
 
             const data = await response.json();
 

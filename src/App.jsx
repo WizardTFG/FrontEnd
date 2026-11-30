@@ -5,6 +5,7 @@ import {
     getRefreshToken,
     setAuthTokens,
     clearAuthTokens,
+    verifyMainSession,
 } from './services/api';
 
 import Header from './templates/header';
@@ -47,21 +48,38 @@ function App() {
     const [sessionChecked, setSessionChecked] = useState(false);
 
     useEffect(() => {
-        const validateSession = async () => {
-            if (window.location.hash.includes('access=')) {
-                const hashParams = new URLSearchParams(
-                    window.location.hash.substring(1)
-                );
-                const hashAccess = hashParams.get('access');
-                const hashRefresh = hashParams.get('refresh');
+        const redirectToLogin = () => {
+            clearAuthTokens();
+            const redirectUrl = encodeURIComponent(window.location.href);
+            window.location.replace(
+                `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+            );
+        };
 
-                if (hashAccess) {
-                    setAuthTokens(hashAccess, isSubdomain ? null : hashRefresh);
-                    window.history.replaceState(
-                        null,
-                        '',
-                        window.location.pathname + window.location.search
+        const validateSession = async () => {
+            if (isSubdomain) {
+                localStorage.removeItem('access');
+                localStorage.removeItem('refresh');
+                localStorage.removeItem('user');
+
+                if (window.location.hash.includes('access=')) {
+                    const hashParams = new URLSearchParams(
+                        window.location.hash.substring(1)
                     );
+                    const hashAccess = hashParams.get('access');
+
+                    if (hashAccess) {
+                        setAuthTokens(hashAccess, null);
+                        window.history.replaceState(
+                            null,
+                            '',
+                            window.location.pathname + window.location.search
+                        );
+                    }
+                } else if (!getAccessToken()) {
+                    setUser(null);
+                    setSessionChecked(true);
+                    return;
                 }
             }
 
@@ -86,7 +104,6 @@ function App() {
 
                 const data = await response.json();
                 setUser(data);
-                localStorage.setItem('user', JSON.stringify(data));
             } catch (error) {
                 console.error('Error al validar la sesión:', error);
                 setUser(null);
@@ -97,17 +114,42 @@ function App() {
 
         validateSession();
 
-        const handleFocus = () => {
-            if (isSubdomain) {
-                const redirectUrl = encodeURIComponent(window.location.href);
-                window.location.replace(
-                    `http://localhost:5173/iniciar-sesion?next=${redirectUrl}`
+        // Responder desde localhost:5173 cuando un subdominio pregunte si hay sesión
+        const handleMessage = (event) => {
+            if (
+                !isSubdomain &&
+                event.origin.endsWith('.localhost:5173') &&
+                event.data === 'CHECK_AUTH'
+            ) {
+                const currentAccess = getAccessToken();
+                event.source?.postMessage(
+                    {
+                        type: 'AUTH_STATUS',
+                        authenticated: Boolean(currentAccess),
+                        access: currentAccess,
+                    },
+                    event.origin
                 );
             }
         };
 
+        // En el subdominio, comprobar al volver a la pestaña si se cerró sesión en localhost:5173
+        const handleFocus = async () => {
+            if (isSubdomain) {
+                const active = await verifyMainSession();
+                if (!active) {
+                    redirectToLogin();
+                }
+            }
+        };
+
+        window.addEventListener('message', handleMessage);
         window.addEventListener('focus', handleFocus);
-        return () => window.removeEventListener('focus', handleFocus);
+
+        return () => {
+            window.removeEventListener('message', handleMessage);
+            window.removeEventListener('focus', handleFocus);
+        };
     }, [isSubdomain]);
 
     if (!sessionChecked) {
